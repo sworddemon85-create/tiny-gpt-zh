@@ -4,6 +4,8 @@
 仅依赖 PyTorch 2.0+（使用了 scaled_dot_product_attention）。
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 import torch
@@ -137,15 +139,28 @@ class GPT(nn.Module):
         top_k: int | None = None,
     ) -> torch.Tensor:
         """自回归生成：idx 形状 (B, T)，返回 (B, T + max_new_tokens)。"""
+        if idx.ndim != 2 or idx.size(1) == 0:
+            raise ValueError("idx 必须是形状为 (B, T) 且 T >= 1 的二维张量")
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens 不能为负数，收到 {max_new_tokens}")
+        if temperature < 0:
+            raise ValueError(f"temperature 不能为负数，收到 {temperature}")
+        if top_k is not None and top_k <= 0:
+            raise ValueError(f"top_k 必须为正整数，收到 {top_k}")
+
         for _ in range(max_new_tokens):
             idx_cond = idx[:, -self.config.block_size :]
             logits, _ = self(idx_cond)
-            logits = logits[:, -1, :] / max(temperature, 1e-8)
-            if top_k is not None:
-                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                logits[logits < v[:, [-1]]] = -float("inf")
-            probs = F.softmax(logits, dim=-1)
-            next_id = torch.multinomial(probs, num_samples=1)
+            logits = logits[:, -1, :]
+            if temperature == 0.0:
+                next_id = torch.argmax(logits, dim=-1, keepdim=True)
+            else:
+                logits = logits / temperature
+                if top_k is not None:
+                    v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
+                    logits[logits < v[:, [-1]]] = -float("inf")
+                probs = F.softmax(logits, dim=-1)
+                next_id = torch.multinomial(probs, num_samples=1)
             idx = torch.cat([idx, next_id], dim=1)
         return idx
 
